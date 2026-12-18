@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ROKUON 実機の試し</title>
+<style>
+  body{font-family:system-ui,"Noto Sans JP",sans-serif;margin:0;padding:16px;background:#f4f6f9;color:#10233a;line-height:1.6}
+  h1{font-size:20px;margin:0 0 4px}
+  .sub{font-size:13px;color:#4a5a70;margin-bottom:12px}
+  .card{background:#fff;border-radius:12px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+  h2{font-size:15px;margin:0 0 8px}
+  ol{margin:0;padding-left:20px;font-size:14px}
+  button{font-size:17px;padding:14px;border-radius:10px;border:0;width:100%;margin:6px 0;font-weight:700}
+  #start{background:#1f5fbf;color:#fff}
+  #stop{background:#10233a;color:#fff}
+  #copy{background:#f5c400;color:#10233a}
+  button:disabled{opacity:.35}
+  #clock{font-size:40px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums}
+  #state{text-align:center;font-size:14px}
+  pre{white-space:pre-wrap;font-size:12px;background:#eef2f7;border-radius:8px;padding:8px;max-height:260px;overflow:auto;margin:0}
+  .ok{color:#1f5fbf;font-weight:700}.ng{color:#10233a;font-weight:700;text-decoration:underline}
+  audio{width:100%;margin-top:8px}
+  a.dl{display:block;text-align:center;margin-top:8px;color:#1f5fbf}
+</style>
+</head>
+<body>
+<h1>ROKUON 実機の試し</h1>
+<div class="sub">画面を消しても録り続けるか・どの形式で録れるかを確かめるページです（録った音はどこにも送りません）</div>
+
+<div class="card">
+  <h2>やること（約3分）</h2>
+  <ol>
+    <li>「録音を始める」を押し、マイクを「許可」</li>
+    <li>「いま画面を消します」と言って<b>画面を消す</b>。消したまま30秒ほど数を数える（「1、2、3…」）</li>
+    <li>画面をつけて、<b>LINEなど別のアプリを開き</b>、そこでも30秒ほど数を数える</li>
+    <li>このページに戻って「止める」</li>
+    <li>下の再生で、画面を消していた間・別のアプリの間の声が入っているか聞く</li>
+    <li>「結果をコピー」を押して、チャットに貼る</li>
+  </ol>
+</div>
+
+<div class="card">
+  <div id="clock">0:00</div>
+  <div id="state">まだ録っていません</div>
+  <button id="start">録音を始める</button>
+  <button id="stop" disabled>止める</button>
+  <audio id="player" controls hidden></audio>
+  <a id="dl" class="dl" hidden>音声を保存する（任意）</a>
+</div>
+
+<div class="card">
+  <h2>結果</h2>
+  <pre id="out">（止めるとここに出ます）</pre>
+  <button id="copy">結果をコピー</button>
+</div>
+
+<div class="card">
+  <h2>記録（時刻つき）</h2>
+  <pre id="log"></pre>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const T0 = Date.now();
+const logs = [];
+function ts(t){ const d=new Date(t); return d.toTimeString().slice(0,8); }
+function log(msg){ const line = ts(Date.now())+'  '+msg; logs.push(line); $('log').textContent = logs.join('\n'); }
+
+const CANDIDATES = ['audio/mp4;codecs=mp4a.40.2','audio/mp4','audio/aac','audio/ogg;codecs=opus','audio/webm;codecs=opus','audio/webm'];
+const support = CANDIDATES.map(m => m+' : '+(window.MediaRecorder && MediaRecorder.isTypeSupported(m) ? '○' : '×'));
+log('ブラウザ: '+navigator.userAgent);
+support.forEach(s => log('形式 '+s));
+
+let rec, stream, chunks = [], chunkTimes = [], startAt = 0, timer, hiddenSpans = [], hiddenAt = null;
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); log('画面が見えなくなった（消した／別のアプリへ）'); }
+  else { if (hiddenAt) hiddenSpans.push([hiddenAt, Date.now()]); hiddenAt = null; log('画面に戻った'); }
+});
+
+$('start').onclick = async () => {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:true}});
+  } catch(e) { log('マイクが使えません: '+e.name+' '+e.message); return; }
+  const mime = CANDIDATES.find(m => MediaRecorder.isTypeSupported(m)) || '';
+  rec = mime ? new MediaRecorder(stream, {mimeType:mime, audioBitsPerSecond:64000}) : new MediaRecorder(stream);
+  chunks = []; chunkTimes = []; hiddenSpans = [];
+  rec.ondataavailable = e => { if (e.data && e.data.size) { chunks.push(e.data); chunkTimes.push(Date.now()); log('かたまり '+chunks.length+'（'+Math.round(e.data.size/1024)+'KB）'+(document.hidden?'［画面オフ中］':'')); } };
+  rec.onstop = finish;
+  rec.onerror = e => log('録音のエラー: '+(e.error && e.error.name));
+  rec.onpause = () => log('録音が一時停止された');
+  stream.getAudioTracks()[0].onmute = () => log('マイクが止められた（mute）');
+  stream.getAudioTracks()[0].onunmute = () => log('マイクが戻った（unmute）');
+  stream.getAudioTracks()[0].onended = () => log('マイクが切られた（ended）');
+  rec.start(5000);
+  startAt = Date.now();
+  log('録音開始 形式='+rec.mimeType);
+  $('state').textContent = '録っています（'+rec.mimeType+'）';
+  $('start').disabled = true; $('stop').disabled = false;
+  timer = setInterval(() => { const s = Math.floor((Date.now()-startAt)/1000); $('clock').textContent = Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); }, 500);
+};
+
+$('stop').onclick = () => { if (rec && rec.state !== 'inactive') rec.stop(); stream && stream.getTracks().forEach(t => t.stop()); clearInterval(timer); $('stop').disabled = true; };
+
+async function finish(){
+  const total = (Date.now()-startAt)/1000;
+  const blob = new Blob(chunks, {type: rec.mimeType});
+  const head = new Uint8Array(await blob.slice(0,12).arrayBuffer());
+  const hex = Array.from(head).map(b=>b.toString(16).padStart(2,'0')).join(' ');
+  const box = String.fromCharCode(...head.slice(4,8));
+  const kind = box==='ftyp' ? 'MP4（パイプラインでそのまま割れる）' : (head[0]===0x1a&&head[1]===0x45 ? 'WebM（パイプラインの直しが要る）' : (head[0]===0xff ? 'ADTS AAC（そのまま割れる）' : (box.startsWith('OggS')||String.fromCharCode(...head.slice(0,4))==='OggS' ? 'Ogg' : '不明')));
+  // かたまりの間隔に大きな空きがあれば、そこで録音が止まっていた疑い
+  let maxGap = 0, prev = startAt;
+  chunkTimes.forEach(t => { maxGap = Math.max(maxGap, t-prev); prev = t; });
+  const hiddenSec = hiddenSpans.reduce((a,[s,e]) => a+(e-s)/1000, 0);
+  const url = URL.createObjectURL(blob);
+  const p = $('player'); p.src = url; p.hidden = false;
+  const ext = box==='ftyp' ? 'm4a' : (kind.startsWith('WebM') ? 'webm' : 'bin');
+  const a = $('dl'); a.href = url; a.download = 'rokuon_test.'+ext; a.hidden = false;
+  let playable = '確認中';
+  p.onloadedmetadata = () => { playable = isFinite(p.duration) ? Math.round(p.duration)+'秒' : '長さ不明（WebMによくある）'; render(); };
+  function render(){
+    $('out').textContent = [
+      '【ROKUON 実機の試しの結果】',
+      '録った形式: '+rec.mimeType,
+      '中身の先頭: '+hex+' → '+kind,
+      '録った時間: '+Math.round(total)+'秒／ファイルの長さ: '+playable,
+      '大きさ: '+Math.round(blob.size/1024)+'KB（かたまり'+chunks.length+'個）',
+      '画面が見えなかった時間: '+Math.round(hiddenSec)+'秒（'+hiddenSpans.length+'回）',
+      'かたまりの最大の空き: '+Math.round(maxGap/1000)+'秒（5秒前後なら途切れなし）',
+      '対応形式: '+support.join('／'),
+      '',
+      '--- 記録 ---',
+      ...logs
+    ].join('\n');
+  }
+  render();
+  $('state').textContent = '止めました。再生して声を確かめてください';
+  $('start').disabled = false;
+}
+
+$('copy').onclick = async () => {
+  const t = $('out').textContent;
+  try { await navigator.clipboard.writeText(t); $('copy').textContent = 'コピーしました'; }
+  catch(e) { const r=document.createRange(); r.selectNodeContents($('out')); getSelection().removeAllRanges(); getSelection().addRange(r); $('copy').textContent = '選択しました。長押しでコピーしてください'; }
+};
+</script>
+</body>
+</html>
