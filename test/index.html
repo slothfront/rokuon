@@ -109,7 +109,9 @@ async function finish(){
   const head = new Uint8Array(await blob.slice(0,12).arrayBuffer());
   const hex = Array.from(head).map(b=>b.toString(16).padStart(2,'0')).join(' ');
   const box = String.fromCharCode(...head.slice(4,8));
-  const kind = box==='ftyp' ? 'MP4（パイプラインでそのまま割れる）' : (head[0]===0x1a&&head[1]===0x45 ? 'WebM（パイプラインの直しが要る）' : (head[0]===0xff ? 'ADTS AAC（そのまま割れる）' : (box.startsWith('OggS')||String.fromCharCode(...head.slice(0,4))==='OggS' ? 'Ogg' : '不明')));
+  const first = new TextDecoder('latin1').decode(new Uint8Array(await blob.slice(0,8192).arrayBuffer()));
+  const codec = first.includes('mp4a') ? 'AAC' : (first.includes('Opus') ? 'Opus' : '不明');
+  const kind = box==='ftyp' ? ('MP4・中身は'+codec+(codec==='AAC'?'（今のパイプラインに近い）':'（パイプラインの直しが要る）')) : (head[0]===0x1a&&head[1]===0x45 ? 'WebM（パイプラインの直しが要る）' : (head[0]===0xff ? 'ADTS AAC（そのまま割れる）' : (box.startsWith('OggS')||String.fromCharCode(...head.slice(0,4))==='OggS' ? 'Ogg' : '不明')));
   // かたまりの間隔に大きな空きがあれば、そこで録音が止まっていた疑い
   let maxGap = 0, prev = startAt;
   chunkTimes.forEach(t => { maxGap = Math.max(maxGap, t-prev); prev = t; });
