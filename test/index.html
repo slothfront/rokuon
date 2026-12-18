@@ -72,6 +72,16 @@ const support = CANDIDATES.map(m => m+' : '+(window.MediaRecorder && MediaRecord
 log('ブラウザ: '+navigator.userAgent);
 support.forEach(s => log('形式 '+s));
 
+window.addEventListener('error', e => { $('state').textContent = 'エラー: '+e.message; log('エラー: '+e.message); });
+window.addEventListener('unhandledrejection', e => { $('state').textContent = 'エラー: '+(e.reason && e.reason.message || e.reason); log('エラー: '+(e.reason && e.reason.message || e.reason)); });
+const inApp = /; wv\)|Line\/|FBAN|FBAV|Instagram/i.test(navigator.userAgent);
+const noMic = !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+const noRec = !window.MediaRecorder;
+if (inApp || noMic || noRec || !window.isSecureContext) {
+  const why = [inApp?'アプリの中のブラウザで開いています':'', noMic?'このブラウザではマイクが使えません':'', noRec?'このブラウザには録音の機能がありません':'', !window.isSecureContext?'安全な接続ではありません':''].filter(Boolean).join('／');
+  $('state').innerHTML = '<b>'+why+'</b><br>右上の「︙」→「Chromeで開く」（またはURLをChromeに貼る）で開き直してください';
+  log('診断: '+why);
+}
 let rec, stream, chunks = [], chunkTimes = [], startAt = 0, timer, hiddenSpans = [], hiddenAt = null;
 
 document.addEventListener('visibilitychange', () => {
@@ -80,9 +90,11 @@ document.addEventListener('visibilitychange', () => {
 });
 
 $('start').onclick = async () => {
+  $('state').textContent = 'マイクの許可を待っています…';
+  if (noMic || noRec) { $('state').textContent = 'このブラウザでは録音できません。Chromeで開き直してください'; return; }
   try {
     stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:true}});
-  } catch(e) { log('マイクが使えません: '+e.name+' '+e.message); return; }
+  } catch(e) { const m = e.name==='NotAllowedError' ? 'マイクが許可されていません。アドレスバー左の鍵マーク→権限→マイクを「許可」にしてください' : 'マイクが使えません: '+e.name+' '+e.message; $('state').textContent = m; log(m); return; }
   const mime = CANDIDATES.find(m => MediaRecorder.isTypeSupported(m)) || '';
   rec = mime ? new MediaRecorder(stream, {mimeType:mime, audioBitsPerSecond:64000}) : new MediaRecorder(stream);
   chunks = []; chunkTimes = []; hiddenSpans = [];
